@@ -124,6 +124,11 @@ export class CRTFilter extends Phaser.Renderer.WebGL.Pipelines.PostFXPipeline {
   private _curvature: number
   private _rgbOffset: number
 
+  // Track whether constant uniforms have been set (only need to set once)
+  private _constantsInitialized: boolean = false
+  // Track if any adjustable values changed (to avoid redundant uniform uploads)
+  private _uniformsDirty: boolean = true
+
   constructor(game: Phaser.Game) {
     super({
       game,
@@ -141,34 +146,45 @@ export class CRTFilter extends Phaser.Renderer.WebGL.Pipelines.PostFXPipeline {
   }
 
   onPreRender(): void {
-    this.set2f(
-      'uResolution',
-      GameSettings.canvas.width,
-      GameSettings.canvas.height
-    )
-    this.set1f('uScanlineIntensity', this._scanlineIntensity)
-    this.set1f('uScanlineCount', this._scanlineCount)
-    this.set1f('uVignetteIntensity', this._vignetteIntensity)
-    this.set1f('uCurvature', this._curvature)
-    this.set1f('uRgbOffset', this._rgbOffset)
+    // Set constant uniforms only once (resolution and scanline count don't change)
+    if (!this._constantsInitialized) {
+      this.set2f('uResolution', GameSettings.canvas.width, GameSettings.canvas.height)
+      this.set1f('uScanlineCount', this._scanlineCount)
+      this._constantsInitialized = true
+    }
+
+    // Only update adjustable uniforms when they've changed
+    if (this._uniformsDirty) {
+      this.set1f('uScanlineIntensity', this._scanlineIntensity)
+      this.set1f('uVignetteIntensity', this._vignetteIntensity)
+      this.set1f('uCurvature', this._curvature)
+      this.set1f('uRgbOffset', this._rgbOffset)
+      this._uniformsDirty = false
+    }
+
+    // Time always changes, must update every frame
     this.set1f('uTime', this.game.loop.time / 1000)
   }
 
-  // Setters for runtime adjustment
+  // Setters for runtime adjustment (mark uniforms dirty to trigger update)
   set scanlineIntensity(value: number) {
     this._scanlineIntensity = value
+    this._uniformsDirty = true
   }
 
   set vignetteIntensity(value: number) {
     this._vignetteIntensity = value
+    this._uniformsDirty = true
   }
 
   set curvature(value: number) {
     this._curvature = value
+    this._uniformsDirty = true
   }
 
   set rgbOffset(value: number) {
     this._rgbOffset = value
+    this._uniformsDirty = true
   }
 
   // Getters

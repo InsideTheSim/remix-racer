@@ -1,18 +1,22 @@
 /**
  * Input System
  *
- * Handles keyboard input for desktop controls.
- * Mobile touch controls will be added later.
+ * Handles keyboard input for desktop and touch input for mobile.
  *
  * Desktop controls:
  * - Left/Right arrows or A/D: Steer
  * - Down arrow or S: Brake
  * - Space: Use item (future)
  *
- * Auto-accelerate is enabled on desktop.
+ * Mobile controls:
+ * - Left side: Virtual joystick (appears at touch position)
+ * - Right side: Brake zone (entire right half of screen)
+ *
+ * Auto-accelerate is enabled on both platforms.
  */
 
 import type { InputState } from '../types'
+import { MobileControls } from '../ui/MobileControls'
 
 export class InputSystem {
   private scene: Phaser.Scene
@@ -25,18 +29,29 @@ export class InputSystem {
   } | null = null
   private spaceKey: Phaser.Input.Keyboard.Key | null = null
 
+  // Mobile controls
+  private mobileControls: MobileControls | null = null
+  private isMobile: boolean = false
+
+  // Steering threshold for converting analog to digital
+  private readonly steeringThreshold: number = 0.2
+
   // Current input state
   private state: InputState = {
     left: false,
     right: false,
-    accelerate: true, // Auto-accelerate on desktop
+    accelerate: true, // Auto-accelerate
     brake: false,
     useItem: false,
+    steeringAmount: 0, // Analog steering -1 to 1
   }
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene
+    this.isMobile = scene.sys.game.device.input.touch
+
     this.setupKeyboard()
+    this.setupMobileControls()
   }
 
   private setupKeyboard(): void {
@@ -59,20 +74,54 @@ export class InputSystem {
     )
   }
 
+  private setupMobileControls(): void {
+    if (this.isMobile) {
+      this.mobileControls = new MobileControls(this.scene)
+    }
+  }
+
   /**
    * Update input state - call this each frame
    */
   update(): InputState {
-    if (!this.cursors || !this.wasd) return this.state
+    // Update mobile controls graphics
+    this.mobileControls?.update()
 
-    // Steering
-    this.state.left = this.cursors.left.isDown || this.wasd.left.isDown
-    this.state.right = this.cursors.right.isDown || this.wasd.right.isDown
+    // Get keyboard input
+    const keyboardLeft = this.cursors?.left.isDown || this.wasd?.left.isDown || false
+    const keyboardRight = this.cursors?.right.isDown || this.wasd?.right.isDown || false
+    const keyboardBrake = this.cursors?.down.isDown || this.wasd?.down.isDown || false
 
-    // Brake
-    this.state.brake = this.cursors.down.isDown || this.wasd.down.isDown
+    // Get mobile input
+    let mobileLeft = false
+    let mobileRight = false
+    let mobileBrake = false
+    let mobileSteeringAmount = 0
 
-    // On desktop, always accelerate unless braking
+    if (this.mobileControls?.isEnabled()) {
+      const mobileState = this.mobileControls.getState()
+      mobileLeft = mobileState.steeringX < -this.steeringThreshold
+      mobileRight = mobileState.steeringX > this.steeringThreshold
+      mobileBrake = mobileState.brake
+      mobileSteeringAmount = mobileState.steeringX // Pass through the analog value
+    }
+
+    // Combine keyboard and mobile input (OR them together)
+    this.state.left = keyboardLeft || mobileLeft
+    this.state.right = keyboardRight || mobileRight
+    this.state.brake = keyboardBrake || mobileBrake
+
+    // Calculate analog steering amount
+    // Keyboard is digital (-1, 0, or 1), mobile is analog
+    if (keyboardLeft || keyboardRight) {
+      // Keyboard takes priority with full digital steering
+      this.state.steeringAmount = (keyboardLeft ? -1 : 0) + (keyboardRight ? 1 : 0)
+    } else {
+      // Use mobile analog steering
+      this.state.steeringAmount = mobileSteeringAmount
+    }
+
+    // Auto-accelerate unless braking
     this.state.accelerate = !this.state.brake
 
     // Item usage (just track if pressed this frame)
@@ -105,5 +154,6 @@ export class InputSystem {
    */
   destroy(): void {
     // Phaser handles keyboard cleanup automatically
+    this.mobileControls?.destroy()
   }
 }

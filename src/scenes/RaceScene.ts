@@ -11,18 +11,23 @@
 import GameSettings from '../config/GameSettings'
 import { Mode7Renderer } from '../rendering/Mode7Renderer'
 import { CRTFilter, registerCRTFilter } from '../rendering/CRTFilter'
-import { ProceduralTrack } from '../tracks/ProceduralTrack'
+import { InfiniteTrack } from '../tracks/InfiniteTrack'
 import { Vehicle } from '../entities/Vehicle'
 import { InputSystem } from '../systems/InputSystem'
+import { ScreenEffects } from '../systems/ScreenEffects'
 import type { Mode7Camera } from '../types'
 
 export class RaceScene extends Phaser.Scene {
   // Core systems
   private mode7Renderer!: Mode7Renderer
-  private track!: ProceduralTrack
+  private track!: InfiniteTrack
   private player!: Vehicle
   private inputSystem!: InputSystem
+  private screenEffects!: ScreenEffects
   private crtFilter: CRTFilter | null = null
+
+  // Wrong-way warning UI
+  private wrongWayText!: Phaser.GameObjects.Text
 
   // Camera state
   private camera: Mode7Camera = {
@@ -39,6 +44,7 @@ export class RaceScene extends Phaser.Scene {
 
   // Debug display
   private debugText!: Phaser.GameObjects.Text
+  private lastDebugValues = { fps: 0, x: 0, y: 0, rot: 0, vel: 0 }
 
   constructor() {
     super({ key: 'RaceScene' })
@@ -50,8 +56,8 @@ export class RaceScene extends Phaser.Scene {
   }
 
   create(): void {
-    // Create track
-    this.track = new ProceduralTrack()
+    // Create infinite procedural track
+    this.track = new InfiniteTrack()
 
     // Create Mode 7 renderer
     this.mode7Renderer = new Mode7Renderer(this)
@@ -68,6 +74,9 @@ export class RaceScene extends Phaser.Scene {
     // Set up input
     this.inputSystem = new InputSystem(this)
 
+    // Set up screen effects
+    this.screenEffects = new ScreenEffects(this)
+
     // Apply CRT filter to the camera
     if (GameSettings.crt.enabled) {
       this.setupCRTFilter()
@@ -75,13 +84,31 @@ export class RaceScene extends Phaser.Scene {
 
     // Create debug text
     this.debugText = this.add.text(10, 10, '', {
-      fontSize: '14px',
+      fontSize: '21px',
       color: '#ffffff',
       backgroundColor: '#000000',
-      padding: { x: 5, y: 5 },
+      padding: { x: 8, y: 8 },
     })
     this.debugText.setDepth(1000)
     this.debugText.setScrollFactor(0)
+
+    // Create wrong-way warning text (hidden by default)
+    this.wrongWayText = this.add.text(
+      GameSettings.canvas.width / 2,
+      GameSettings.canvas.height / 3,
+      'WRONG WAY!',
+      {
+        fontSize: '48px',
+        color: '#ff0000',
+        fontStyle: 'bold',
+        stroke: '#000000',
+        strokeThickness: 6,
+      }
+    )
+    this.wrongWayText.setOrigin(0.5)
+    this.wrongWayText.setDepth(1000)
+    this.wrongWayText.setScrollFactor(0)
+    this.wrongWayText.setVisible(false)
 
     // Make canvas focusable and focus it for keyboard input
     this.game.canvas.setAttribute('tabindex', '0')
@@ -117,6 +144,9 @@ export class RaceScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
+    // Clear track cache at start of frame (allows caching within a single frame)
+    this.track.clearCache()
+
     // Fixed timestep physics
     this.accumulator += delta
 
@@ -138,10 +168,51 @@ export class RaceScene extends Phaser.Scene {
     // Update player physics
     this.player.update(dt, input, this.track)
 
+    // Update track (generates new segments, cleans up old ones)
+    this.track.update(this.player.x, this.player.y, this.player.rotation)
+
+    // Check for wrong-way driving
+    const wrongWayStatus = this.track.updateWrongWay(dt)
+    this.wrongWayText.setVisible(wrongWayStatus.warn)
+
+    // Flash the warning text (use accumulated time instead of Date.now() to reduce overhead)
+    if (wrongWayStatus.warn) {
+      const flash = Math.sin(this.accumulator / 150) > 0
+      this.wrongWayText.setAlpha(flash ? 1 : 0.5)
+    }
+
+    // Respawn if going wrong way too long
+    if (wrongWayStatus.respawn) {
+      this.respawnPlayer()
+    }
+
+    // Check for collision and trigger screen flash
+    const impact = this.player.lastCollisionImpact
+    if (impact > 0) {
+      // Scale flash intensity based on impact speed
+      // Typical impacts range from 200-800, so normalize to 0-1
+      const intensity = Math.min(impact / 600, 1) * 0.5
+      this.screenEffects.flash(0xff0044, intensity, 150)
+    }
+
     // Update camera to follow player
+    // Use cameraRotation for smooth animated bounce effect
     this.camera.x = this.player.x
     this.camera.y = this.player.y
-    this.camera.rotation = this.player.rotation
+    this.camera.rotation = this.player.cameraRotation
+  }
+
+  private respawnPlayer(): void {
+    const respawn = this.track.getRespawnPosition()
+    this.player.setPosition(respawn.x, respawn.y)
+    this.player.setRotation(respawn.rotation)
+    this.player.setVelocity(this.player.velocity * 0.5) // Keep some speed
+
+    // Reset wrong-way tracking
+    this.track.resetWrongWay()
+
+    // Flash screen to indicate respawn
+    this.screenEffects.flash(0xffffff, 0.8, 300)
   }
 
   private renderMode7(): void {
@@ -158,19 +229,38 @@ export class RaceScene extends Phaser.Scene {
   }
 
   private updateDebug(): void {
+    // Only update debug text when values actually change (reduces string allocations)
     const fps = Math.round(this.game.loop.actualFps)
-    const pos = `Pos: (${Math.round(this.player.x)}, ${Math.round(this.player.y)})`
-    const rot = `Rot: ${(this.player.rotation * (180 / Math.PI)).toFixed(1)}°`
-    const vel = `Speed: ${Math.round(this.player.velocity)}`
-    const input = this.inputSystem.getState()
-    const inputStr = `Input: L:${input.left} R:${input.right} B:${input.brake}`
+    const x = Math.round(this.player.x)
+    const y = Math.round(this.player.y)
+    const rot = Math.round(this.player.rotation * (180 / Math.PI))
+    const vel = Math.round(this.player.velocity)
 
-    this.debugText.setText([`FPS: ${fps}`, pos, rot, vel, inputStr].join('\n'))
+    // Check if any values changed since last update
+    const last = this.lastDebugValues
+    if (fps === last.fps && x === last.x && y === last.y && rot === last.rot && vel === last.vel) {
+      return // No change, skip expensive setText call
+    }
+
+    // Update cached values
+    last.fps = fps
+    last.x = x
+    last.y = y
+    last.rot = rot
+    last.vel = vel
+
+    // Only create strings and update text when necessary
+    const input = this.inputSystem.getState()
+    this.debugText.setText(
+      `FPS: ${fps}\nPos: (${x}, ${y})\nRot: ${rot}°\nSpeed: ${vel}\nInput: L:${input.left} R:${input.right} B:${input.brake}`
+    )
   }
 
   shutdown(): void {
     this.mode7Renderer?.destroy()
     this.player?.destroy()
     this.inputSystem?.destroy()
+    this.screenEffects?.destroy()
+    this.wrongWayText?.destroy()
   }
 }

@@ -22,11 +22,14 @@ const config: Phaser.Types.Core.GameConfig = {
     forceSetTimeOut: false,
   },
   render: {
-    pixelArt: false,
+    pixelArt: true,
     antialias: false, // Disable for crisp pixel upscaling
+    roundPixels: true
   },
   input: {
     keyboard: true,
+    touch: true,
+    activePointers: 3, // Enable multitouch with 3 pointers
   },
 }
 

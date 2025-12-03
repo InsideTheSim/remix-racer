@@ -66,6 +66,11 @@ export interface TrackData {
   height: number // World units
   getSurfaceAt(x: number, y: number): SurfaceType
   getColorAt(x: number, y: number): number
+  // Get the normal vector pointing toward the track centerline (for barrier collision)
+  getTrackNormal(x: number, y: number): { nx: number; ny: number }
+  // Get the tangent vector indicating track direction (for steering correction on impact)
+  // Returns unit vector pointing in the "forward" racing direction
+  getTrackTangent(x: number, y: number): { tx: number; ty: number }
 }
 
 // =============================================================================
@@ -102,6 +107,7 @@ export interface InputState {
   accelerate: boolean
   brake: boolean
   useItem: boolean
+  steeringAmount: number // -1 to 1 for analog steering (0 = center, negative = left, positive = right)
 }
 
 // =============================================================================
