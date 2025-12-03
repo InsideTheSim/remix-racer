@@ -10,6 +10,7 @@
 
 import GameSettings from '../config/GameSettings'
 import { Mode7Renderer } from '../rendering/Mode7Renderer'
+import { Mode7RendererGPU } from '../rendering/Mode7RendererGPU'
 import { CRTFilter, registerCRTFilter } from '../rendering/CRTFilter'
 import { InfiniteTrack } from '../tracks/InfiniteTrack'
 import { Vehicle } from '../entities/Vehicle'
@@ -18,8 +19,8 @@ import { ScreenEffects } from '../systems/ScreenEffects'
 import type { Mode7Camera } from '../types'
 
 export class RaceScene extends Phaser.Scene {
-  // Core systems
-  private mode7Renderer!: Mode7Renderer
+  // Core systems - use union type for CPU/GPU renderer
+  private mode7Renderer!: Mode7Renderer | Mode7RendererGPU
   private track!: InfiniteTrack
   private player!: Vehicle
   private inputSystem!: InputSystem
@@ -59,8 +60,14 @@ export class RaceScene extends Phaser.Scene {
     // Create infinite procedural track
     this.track = new InfiniteTrack()
 
-    // Create Mode 7 renderer
-    this.mode7Renderer = new Mode7Renderer(this)
+    // Create Mode 7 renderer (GPU or CPU based on settings)
+    if (GameSettings.mode7.useGPU) {
+      this.mode7Renderer = new Mode7RendererGPU(this)
+      console.log('[RaceScene] Using GPU Mode-7 renderer')
+    } else {
+      this.mode7Renderer = new Mode7Renderer(this)
+      console.log('[RaceScene] Using CPU Mode-7 renderer')
+    }
 
     // Get spawn position and create player
     const spawn = this.track.getSpawnPosition()

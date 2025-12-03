@@ -23,6 +23,7 @@ export const GameSettings = {
     drawDistance: 5000, // Max world units to render (increased for larger track)
     cameraHeight: 100, // Default camera height above ground
     fov: Math.PI / 3, // 60 degree field of view
+    useGPU: false, // Use CPU rendering (GPU shader has curve rendering issues)
   },
 
   // CRT post-processing effect

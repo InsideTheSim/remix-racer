@@ -729,4 +729,71 @@ export class InfiniteTrack implements TrackData {
   get wrongWayTime(): number {
     return this._wrongWayTime
   }
+
+  /**
+   * Get nearby segments for GPU rendering
+   * Returns segments closest to the given position for shader upload
+   *
+   * With draw distance 5000 and segment length 400, we need ~13 segments ahead
+   * to cover the full view. Bias heavily toward ahead since Mode-7 looks forward.
+   */
+  getNearbySegments(x: number, y: number, maxSegments: number = 20): Array<{
+    startX: number
+    startY: number
+    endX: number
+    endY: number
+    direction: number
+    length: number
+    curvature: number
+    index: number
+  }> {
+    // Find the closest segment first
+    const closest = this.findClosestSegment(x, y)
+    if (!closest) return []
+
+    // Get segments around the closest one
+    const result: Array<{
+      startX: number
+      startY: number
+      endX: number
+      endY: number
+      direction: number
+      length: number
+      curvature: number
+      index: number
+    }> = []
+
+    // Find index of closest segment in array
+    let closestIdx = 0
+    for (let i = 0; i < this.segments.length; i++) {
+      if (this.segments[i].index === closest.index) {
+        closestIdx = i
+        break
+      }
+    }
+
+    // Bias heavily toward ahead - Mode-7 view is forward-looking
+    // With draw distance 5000 and segment length 400, need ~13 segments ahead
+    const segmentsBehind = 3  // A few behind for side views
+    const segmentsAhead = maxSegments - segmentsBehind - 1  // Rest ahead (16 for maxSegments=20)
+
+    const startIdx = Math.max(0, closestIdx - segmentsBehind)
+    const endIdx = Math.min(this.segments.length, closestIdx + segmentsAhead + 1)
+
+    for (let i = startIdx; i < endIdx && result.length < maxSegments; i++) {
+      const seg = this.segments[i]
+      result.push({
+        startX: seg.startX,
+        startY: seg.startY,
+        endX: seg.endX,
+        endY: seg.endY,
+        direction: seg.direction,
+        length: seg.length,
+        curvature: seg.curvature,
+        index: seg.index,
+      })
+    }
+
+    return result
+  }
 }
